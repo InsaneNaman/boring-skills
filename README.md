@@ -16,7 +16,7 @@ Each skill is a folder with a `SKILL.md` and, when it needs one, a script. No fr
 **Claude Code** (updates itself):
 
 ```bash
-claude plugin marketplace add <owner>/boring-skills
+claude plugin marketplace add InsaneNaman/boring-skills
 claude plugin install boring-skills@boring-skills
 ```
 
