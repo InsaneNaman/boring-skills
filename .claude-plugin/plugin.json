@@ -1,0 +1,9 @@
+{
+  "name": "boring-skills",
+  "version": "0.1.0",
+  "description": "Agent skills that pick the boring, simple option: map the code before you read it, write the least that works, say it in plain words.",
+  "author": { "name": "Naman Gupta" },
+  "license": "MIT",
+  "keywords": ["skills", "simplicity", "codemap", "plain-english", "javascript", "typescript", "bun"],
+  "skills": ["./skills/codemap", "./skills/plain-english"]
+}
