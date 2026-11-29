@@ -1,8 +1,10 @@
 # boring-skills
 
+**Keep it simple, stupid and boring.**
+
 > **Alpha (0.x).** Skill names, `codemap` commands and its `--json` output can change between releases without notice. Pin a commit if you depend on them, and read the release notes before you update.
 
-Agent skills that pick the boring option: the smallest thing that works, the platform before a package, one file before three, plain words before clever ones.
+Agent skills that pick the plain, proven option every time: the smallest thing that works, the platform before a package, one file before three, plain words before clever ones.
 
 Each skill is a folder with a `SKILL.md` and, when it needs one, a script. No framework, no build step, no runtime dependencies. Read a skill in two minutes, change it in five.
 

@@ -1,7 +1,7 @@
 {
   "name": "boring-skills",
   "version": "0.1.0-alpha",
-  "description": "Alpha. Agent skills that pick the boring, simple option: map the code before you read it, write the least that works, say it in plain words.",
+  "description": "Alpha. Keep it simple, stupid and boring: agent skills that pick the plain, proven option every time.",
   "author": {
     "name": "Naman Gupta"
   },
