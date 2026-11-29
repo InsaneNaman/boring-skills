@@ -1,5 +1,7 @@
 # boring-skills
 
+> **Alpha (0.x).** Skill names, `codemap` commands and its `--json` output can change between releases without notice. Pin a commit if you depend on them, and read the release notes before you update.
+
 Agent skills that pick the boring option: the smallest thing that works, the platform before a package, one file before three, plain words before clever ones.
 
 Each skill is a folder with a `SKILL.md` and, when it needs one, a script. No framework, no build step, no runtime dependencies. Read a skill in two minutes, change it in five.
@@ -13,14 +15,47 @@ Each skill is a folder with a `SKILL.md` and, when it needs one, a script. No fr
 
 ## Install
 
-**Claude Code** (updates itself):
+A plugin updates itself. [skills.sh](https://skills.sh) copies editable files into your project, and you update them by hand. Pick one way per agent: installing both gives you every skill twice.
+
+<details>
+<summary><strong>Claude Code</strong> (updates itself)</summary>
 
 ```bash
 claude plugin marketplace add InsaneNaman/boring-skills
 claude plugin install boring-skills@boring-skills
 ```
 
-**Any agent that reads skill folders** (Codex, Cursor, others): copy a skill folder into your agent's skills directory, for example `.claude/skills/codemap/`. A copy does not update itself.
+</details>
+
+<details>
+<summary><strong>Codex</strong> (updates itself)</summary>
+
+```bash
+codex plugin marketplace add InsaneNaman/boring-skills
+codex plugin add boring-skills@boring-skills
+```
+
+</details>
+
+<details>
+<summary><strong>OpenCode</strong> (manual updates)</summary>
+
+```bash
+npx skills@latest add InsaneNaman/boring-skills -a opencode
+```
+
+</details>
+
+<details>
+<summary><strong>Any other agent</strong> (Cursor, Windsurf, Amp, Devin, pi; manual updates)</summary>
+
+```bash
+npx skills@latest add InsaneNaman/boring-skills -a <agent>   # omit -a to choose
+```
+
+Update with `npx skills@latest update`. Or copy a skill folder by hand into your agent's skills directory, for example `.claude/skills/codemap/`.
+
+</details>
 
 `codemap` needs [Bun](https://bun.sh) 1.1 or newer. `plain-english` needs nothing.
 
