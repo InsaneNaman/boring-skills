@@ -1,14 +1,22 @@
 {
   "name": "boring-skills",
-  "owner": { "name": "Naman Gupta" },
+  "owner": {
+    "name": "Naman Gupta"
+  },
   "description": "Agent skills that pick the boring, simple option.",
   "plugins": [
     {
       "name": "boring-skills",
       "source": "./",
-      "description": "Map a JS/TS repo before reading it, and reply in plain, scannable English.",
+      "description": "Map a JS/TS repo before reading it, resist new dependencies, reply in plain English, and turn finished work into scored post ideas.",
       "category": "engineering",
-      "keywords": ["simplicity", "codemap", "plain-english"]
+      "keywords": [
+        "simplicity",
+        "codemap",
+        "plain-english",
+        "dep-guard",
+        "tweet-ideas"
+      ]
     }
   ]
 }
