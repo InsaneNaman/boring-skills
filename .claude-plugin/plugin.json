@@ -1,6 +1,6 @@
 {
   "name": "boring-skills",
-  "version": "0.2.0-alpha",
+  "version": "0.2.1-alpha",
   "description": "Alpha. Keep it simple, stupid and boring: agent skills that pick the plain, proven option every time.",
   "author": {
     "name": "Naman Gupta"

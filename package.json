@@ -1,6 +1,6 @@
 {
   "name": "boring-skills",
-  "version": "0.2.0-alpha",
+  "version": "0.2.1-alpha",
   "private": true,
   "description": "Agent skills that pick the boring, simple option.",
   "license": "MIT",

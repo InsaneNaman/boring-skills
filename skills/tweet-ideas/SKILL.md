@@ -85,25 +85,32 @@ Score like a strict editor. 90 or more is rare: the bar example above is about 8
 
 ## Output
 
-Exactly this shape:
+Show the posts as tables, so the user can compare versions and scores at a glance. Exactly this shape:
 
 ```
-## 1. <the idea in 6 words or fewer>
-A · X  [84]  <post>
-B · X  [77]  <post>
-T · Threads  [80]  <post>
-   attach: <what to attach>
-Best: A, hook 16 · frame 17 · proof 18 · reply 11 · quote 8 · fit 14
+## Posts
 
-## 2. ...
+| # | Idea | Ver | Score | Post |
+|---|---|---|---|---|
+| 1 | <idea, 6 words max> | A · X | **84** | <post> |
+| 1 | | B · X | 77 | <post> |
+| 1 | | T · Threads | 80 | <post> *Attach: <what>* |
+| 2 | <idea> | A · X | **79** | <post> |
 
-Post first: #<n><version> [score]: <one-line reason>
-Reply bait: #<n><version>: <why people will answer>
-Notes: <accuracy caveats, or none>
+## Why the best version wins
+
+| # | Best | Hook /20 | Frame /20 | Proof /20 | Reply /15 | Quote /10 | Fit /15 |
+|---|---|---|---|---|---|---|---|
+| 1 | A | 16 | 17 | 18 | 11 | 8 | 14 |
+
+**Post first:** #<n><ver> [score]: <one-line reason>
+**Reply bait:** #<n><ver>: <why people will answer>
+**Notes:** <accuracy caveats, or none>
 ```
 
-- Ideas are sorted by their best score, highest first.
-- Show the criterion breakdown only for the best version of each idea.
+- Sort ideas by their best score, highest first. Bold the best score of each idea.
+- Name the idea only on its first row; leave the cell empty on the rows below.
+- Inside a cell, write `\|` for a pipe. Keep code in backticks. Put the attachment for a Threads version in the same cell, in italics.
 - If the session had nothing worth posting, say so in one line. Never force a weak post.
 - Never save drafts to a file and never post.
 
