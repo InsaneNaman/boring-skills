@@ -57,7 +57,7 @@ describe("parsing", () => {
     )
     assert.deepEqual(refs, [
       { spec: "./a", names: ["default", "a"], star: false },
-      { spec: "./t", names: ["T"], star: false },
+      { spec: "./t", names: ["T"], star: false, typeOnly: true },
       { spec: "./star", names: [], star: true },
       { spec: "./b", names: ["b"], star: false },
       { spec: "./side", names: [], star: false },
@@ -159,6 +159,12 @@ describe("graph", () => {
       file("w.ts", [use("x.ts")]),
     ])
     assert.deepEqual(cycles(loop), [["x.ts", "y.ts", "z.ts"]])
+    // A loop closed by `import type` is erased at runtime: not a cycle.
+    const typed = buildGraph([
+      file("app.ts", [use("routes.ts")]),
+      file("routes.ts", [{ path: "app.ts", names: ["App"], typeOnly: true }]),
+    ])
+    assert.deepEqual(cycles(typed), [])
   })
 
   test("tree and packages", () => {

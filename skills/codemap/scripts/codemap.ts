@@ -29,7 +29,8 @@ import { fileURLToPath } from "node:url"
 // ---- the model --------------------------------------------------------
 
 /** What one importer takes from one file: names, or "*" for everything. */
-export type Use = { path: string; names: string[] | "*" }
+/** `typeOnly`: every import of the file is `import type` (erased at runtime). */
+export type Use = { path: string; names: string[] | "*"; typeOnly?: true }
 
 export type FileInfo = {
   path: string
@@ -141,7 +142,11 @@ export const find = (g: Graph, text: string) => {
   })
 }
 
-/** Import cycles: strongly connected groups of two or more files (Tarjan). */
+/**
+ * Import cycles: strongly connected groups of two or more files (Tarjan),
+ * over runtime imports only. `import type` is erased, so a loop closed by it
+ * cannot fail at load time and is not reported.
+ */
 export const cycles = (g: Graph) => {
   const index = new Map<string, number>()
   const low = new Map<string, number>()
@@ -153,8 +158,8 @@ export const cycles = (g: Graph) => {
     low.set(v, index.get(v) ?? 0)
     stack.push(v)
     onStack.add(v)
-    for (const { path: w } of g.files.get(v)?.local ?? []) {
-      if (!g.files.has(w)) {
+    for (const { path: w, typeOnly } of g.files.get(v)?.local ?? []) {
+      if (typeOnly || !g.files.has(w)) {
         continue
       }
       if (!index.has(w)) {
@@ -305,7 +310,26 @@ export const valueExports = (code: string) =>
 /** `import("x")` and `require("x")` with a plain string path. */
 export const dynamicSpecs = (code: string) => [...code.matchAll(DYNAMIC)].map((m) => m[2])
 
-export type Ref = { spec: string; names: string[] | "*"; star: boolean }
+export type Ref = {
+  spec: string
+  names: string[] | "*"
+  star: boolean
+  /** `import type …`, or every named import marked `type`. */
+  typeOnly?: true
+}
+
+/** Type-only when the keyword says so, or every braced name carries `type`. */
+const isTypeOnly = (typeWord: string | undefined, clause: string) => {
+  const parts =
+    clause
+      .match(/^\{([^}]*)\}$/)?.[1]
+      ?.split(",")
+      .map((p) => p.trim())
+      .filter(Boolean) ?? []
+  const allTyped =
+    parts.length > 0 && parts.every((p) => p.startsWith("type "))
+  return Boolean(typeWord) || allTyped
+}
 
 /** The names a static import or re-export takes from its module. */
 export const parseClause = (kind: string, clause: string): Ref["names"] => {
@@ -330,9 +354,14 @@ export const parseClause = (kind: string, clause: string): Ref["names"] => {
 /** Every module reference in a source file, with the names it takes. */
 export const parseRefs = (text: string, dynamic: string[]): Ref[] => {
   const refs: Ref[] = []
-  for (const [, kind, , clause, spec] of text.matchAll(STATIC)) {
+  for (const [, kind, typeWord, clause, spec] of text.matchAll(STATIC)) {
     const star = kind === "export" && clause.trim() === "*"
-    refs.push({ spec, names: star ? [] : parseClause(kind, clause), star })
+    refs.push({
+      spec,
+      names: star ? [] : parseClause(kind, clause),
+      star,
+      ...(isTypeOnly(typeWord, clause) ? { typeOnly: true as const } : {}),
+    })
   }
   for (const [, spec] of text.matchAll(SIDE_EFFECT)) {
     refs.push({ spec, names: [], star: false })
@@ -582,7 +611,14 @@ const scanFile = async (
       prev?.names === "*" || ref.names === "*" || ref.star
         ? "*"
         : [...new Set([...(prev?.names ?? []), ...ref.names])]
-    byPath.set(target, { path: target, names })
+    // Type-only only while every import of this file so far is.
+    const typeOnly =
+      (prev ? prev.typeOnly === true : true) && ref.typeOnly === true
+    byPath.set(target, {
+      path: target,
+      names,
+      ...(typeOnly ? { typeOnly: true as const } : {}),
+    })
   }
   return {
     path,
