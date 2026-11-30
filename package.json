@@ -1,18 +1,21 @@
 {
   "name": "boring-skills",
-  "version": "0.1.0-alpha",
+  "version": "0.2.0-alpha",
   "private": true,
   "description": "Agent skills that pick the boring, simple option.",
   "license": "MIT",
   "author": "Naman Gupta",
   "type": "module",
   "scripts": {
-    "test": "bun test",
+    "test": "node --test \"skills/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
-    "check": "bun run typecheck && bun test"
+    "check": "tsc --noEmit && node --test \"skills/**/*.test.ts\""
   },
   "devDependencies": {
-    "@types/bun": "1.4.5",
+    "@types/node": "22.20.7",
     "typescript": "6.0.3"
+  },
+  "engines": {
+    "node": ">=22.18"
   }
 }

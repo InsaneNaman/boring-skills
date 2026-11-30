@@ -1,7 +1,8 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 /**
  * codemap: a compact map of a JS/TS repo, so an agent finds its way without
- * opening file after file. One file, Bun only, no dependencies.
+ * opening file after file. One file, Node built-ins only, no dependencies.
+ * Runs on Node 22.18+ (TypeScript type stripping), Bun and Deno.
  *
  *   codemap                      tree by folder, with hub files
  *   codemap <file>               exports, imports and importers of one file
@@ -19,7 +20,11 @@
  * current folder outside git).
  */
 
-import { realpathSync } from "node:fs"
+import { execFile } from "node:child_process"
+import { readFileSync, realpathSync, statSync } from "node:fs"
+import { readdir, readFile } from "node:fs/promises"
+import { dirname, extname, join, resolve as resolvePath, sep } from "node:path"
+import { fileURLToPath } from "node:url"
 
 // ---- the model --------------------------------------------------------
 
@@ -224,12 +229,81 @@ export const packages = (g: Graph) =>
 
 // ---- reading source ---------------------------------------------------
 
+// A string right after one of these is a module path, so it is kept.
+const SPEC_BEFORE = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*$/
+
+/**
+ * The source with comments and string contents blanked to spaces, so code
+ * quoted in a string or a comment is not read as code, and line starts stay
+ * where they were. Module paths (`from "x"`, `import("x")`) are kept. With
+ * `keepStrings`, every string is kept: for JSON. A quoted string ends at its
+ * line end, so a quote in a regex literal cannot swallow the rest of the file.
+ */
+export const stripComments = (text: string, keepStrings = false) => {
+  const parts: string[] = []
+  let from = 0
+  // why: a scanner has to look ahead and jump the index past what it read
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (c === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) {
+      const line = text[i + 1] === "/"
+      const end = line ? text.indexOf("\n", i) : text.indexOf("*/", i + 2)
+      const stop = end === -1 ? text.length : line ? end : end + 2
+      parts.push(text.slice(from, i), text.slice(i, stop).replace(/[^\n]/g, " "))
+      from = stop
+      i = stop - 1
+    } else if (c === '"' || c === "'" || c === "`") {
+      let j = i + 1
+      while (j < text.length && text[j] !== c && (c === "`" || text[j] !== "\n")) {
+        j += text[j] === "\\" ? 2 : 1
+      }
+      if (!keepStrings && !SPEC_BEFORE.test(text.slice(Math.max(0, i - 12), i))) {
+        parts.push(text.slice(from, i + 1), text.slice(i + 1, j).replace(/[^\n]/g, " "))
+        from = j
+      }
+      i = j
+    }
+  }
+  parts.push(text.slice(from))
+  return parts.join("")
+}
+
 // `import x, { a, b as c } from "m"`, `import * as n from "m"`,
 // `export { a } from "m"`, `export * from "m"`, with an optional `type`.
 const STATIC =
   /\b(import|export)\s+(type\s+)?((?:[\w$]+\s*,\s*)?(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?|[\w$]+))\s*from\s*["']([^"']+)["']/g
 const SIDE_EFFECT = /\bimport\s*["']([^"']+)["']/g
+const DYNAMIC = /(?<![\w$.])(?:import|require)\s*\(\s*(["'`])([^"'`$]+)\1\s*\)/g
 const TYPE_EXPORT = /^\s*export\s+(?:declare\s+)?(?:type|interface|enum)\s+([\w$]+)/gm
+
+// Value exports. Each pattern's last group holds the name or the name list.
+const EXPORTS: [RegExp, (m: RegExpMatchArray) => string[]][] = [
+  [/\bexport\s+default\b/g, () => ["default"]],
+  [
+    /\bexport\s+(?:declare\s+)?(?:async\s+)?(?:function\s*\*?|(?:abstract\s+)?class|const(?!\s+enum\b)|let|var)\s+([\w$]+)/g,
+    (m) => [m[1]],
+  ],
+  // `export const { a, b: c, ...d } = …` and `export const [e, f] = …`
+  [
+    /\bexport\s+(?:const|let|var)\s*[{[]([^}\]]*)[}\]]/g,
+    (m) => m[1].split(",").map((p) => p.split(":").at(-1)?.split("=")[0].replace("...", "").trim() ?? "").filter(Boolean),
+  ],
+  // `export { a, b as c }` with or without `from`; type-only names left out.
+  [
+    /\bexport\s*\{([^}]*)\}/g,
+    (m) => m[1].split(",").map((p) => p.trim()).filter((p) => p && !/^type\s/.test(p)).map((p) => p.split(/\s+as\s+/).at(-1) ?? p),
+  ],
+  [/\bexport\s*\*\s*as\s+([\w$]+)/g, (m) => [m[1]]],
+]
+
+/** Value export names, in source order. */
+export const valueExports = (code: string) =>
+  EXPORTS.flatMap(([re, names]) => [...code.matchAll(re)].map((m) => ({ at: m.index, names: names(m) })))
+    .toSorted((a, b) => a.at - b.at)
+    .flatMap((e) => e.names)
+
+/** `import("x")` and `require("x")` with a plain string path. */
+export const dynamicSpecs = (code: string) => [...code.matchAll(DYNAMIC)].map((m) => m[2])
 
 export type Ref = { spec: string; names: string[] | "*"; star: boolean }
 
@@ -277,6 +351,175 @@ export const typeExports = (text: string) =>
 export const packageName = (spec: string) =>
   spec.split("/").slice(0, spec.startsWith("@") ? 2 : 1).join("/")
 
+// ---- resolving imports ------------------------------------------------
+
+type Result<T> = { data: T; error: null } | { data: null; error: unknown }
+
+const EXTS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]
+// TS lets `./x.js` name `./x.ts`, the way it will be after compiling.
+const TS_FOR: Record<string, string[]> = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"], ".mjs": [".mts"], ".cjs": [".cts"] }
+// Package export conditions, in the spirit of a bundler. `types` is left
+// out: it points at `.d.ts` files, which are not mapped.
+const CONDITIONS = new Set(["source", "bun", "node", "import", "module", "require", "development", "default"])
+
+const isFile = (p: string) => statSync(p, { throwIfNoEntry: false })?.isFile() ?? false
+const isDir = (p: string) => statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false
+
+/** The file a path names, with TS's extension and index rules. */
+export const probe = (base: string): string | null => {
+  const ext = extname(base)
+  const hit = [
+    base,
+    ...EXTS.map((e) => base + e),
+    ...(TS_FOR[ext] ?? []).map((e) => base.slice(0, -ext.length) + e),
+    ...EXTS.map((e) => join(base, `index${e}`)),
+  ].find(isFile)
+  return hit ? realpathSync(hit) : null
+}
+
+/** JSON with comments and trailing commas, as tsconfig files allow. */
+const readJsonc = (path: string): Result<Record<string, any>> => {
+  try {
+    const text = stripComments(readFileSync(path, "utf8"), true).replace(/,(\s*[}\]])/g, "$1")
+    return { data: JSON.parse(text), error: null }
+  } catch (error) {
+    return { data: null, error }
+  }
+}
+
+/** A package.json `exports` entry, conditions picked in author order. */
+const pickTarget = (t: unknown): string | null => {
+  if (typeof t === "string") {
+    return t
+  }
+  for (const v of Array.isArray(t) ? t : Object.entries(t ?? {}).filter(([k]) => CONDITIONS.has(k)).map(([, v]) => v)) {
+    const hit = pickTarget(v)
+    if (hit) {
+      return hit
+    }
+  }
+  return null
+}
+
+/** The file `exports` maps a subpath (`.` or `./x`) to, `*` patterns too. */
+export const exportTarget = (exports: unknown, sub: string): string | null => {
+  const map = exports !== null && typeof exports === "object" && !Array.isArray(exports)
+    ? (exports as Record<string, unknown>)
+    : null
+  if (!map || !Object.keys(map).some((k) => k.startsWith("."))) {
+    return sub === "." ? pickTarget(exports) : null
+  }
+  if (Object.hasOwn(map, sub)) {
+    return pickTarget(map[sub])
+  }
+  for (const [key, value] of Object.entries(map)) {
+    const [pre, post] = key.split("*")
+    if (post !== undefined && sub.startsWith(pre) && sub.endsWith(post) && sub.length >= key.length - 1) {
+      return pickTarget(value)?.replace("*", sub.slice(pre.length, sub.length - post.length)) ?? null
+    }
+  }
+  return null
+}
+
+type PathMap = { base: string; paths: Record<string, string[]> }
+type Config = { baseUrl?: string; paths?: PathMap }
+
+/**
+ * A resolver for one repo: relative paths, tsconfig `paths` and `baseUrl`,
+ * and packages (workspace packages through `exports` or `main`). Returns
+ * the real path of the file, or of the package folder for an outside
+ * package, which is all the caller needs to tell it is not local.
+ */
+export const makeResolver = (root: string) => {
+  const configs = new Map<string, Config>()
+
+  const readConfig = (file: string, seen: Set<string>): Config => {
+    const json = seen.has(file) ? null : readJsonc(file).data
+    if (!json) {
+      return {}
+    }
+    seen.add(file)
+    const dir = dirname(file)
+    const opts = json.compilerOptions ?? {}
+    const parents = [json.extends ?? []].flat()
+      .filter((e: unknown): e is string => typeof e === "string" && e.startsWith("."))
+      .map((e) => readConfig(resolvePath(dir, e.endsWith(".json") ? e : `${e}.json`), seen))
+    const up: Config = Object.assign({}, ...parents)
+    const baseUrl = typeof opts.baseUrl === "string" ? resolvePath(dir, opts.baseUrl) : up.baseUrl
+    const paths = opts.paths
+      ? { base: baseUrl ?? dir, paths: opts.paths }
+      : up.paths && { base: baseUrl ?? up.paths.base, paths: up.paths.paths }
+    return { baseUrl, paths }
+  }
+
+  /** The nearest tsconfig.json (or jsconfig.json) at or above `dir`. */
+  const configFor = (dir: string): Config => {
+    const cached = configs.get(dir)
+    if (cached) {
+      return cached
+    }
+    const file = ["tsconfig.json", "jsconfig.json"].map((n) => join(dir, n)).find(isFile)
+    const parent = dirname(dir)
+    const config = file
+      ? readConfig(file, new Set())
+      : dir === root || parent === dir ? {} : configFor(parent)
+    configs.set(dir, config)
+    return config
+  }
+
+  const viaPaths = (spec: string, { paths, baseUrl }: Config) => {
+    const keys = Object.keys(paths?.paths ?? {})
+      .filter((k) => {
+        const [pre, post] = k.split("*")
+        return post === undefined ? k === spec : spec.startsWith(pre) && spec.endsWith(post)
+      })
+      .toSorted((a, b) => b.length - a.length)
+    for (const key of keys) {
+      const [pre, post = ""] = key.split("*")
+      const star = spec.slice(pre.length, spec.length - post.length)
+      for (const target of paths?.paths[key] ?? []) {
+        const hit = probe(resolvePath(paths?.base ?? root, target.replace("*", star)))
+        if (hit) {
+          return hit
+        }
+      }
+    }
+    return baseUrl ? probe(resolvePath(baseUrl, spec)) : null
+  }
+
+  const viaPackage = (spec: string, dir: string) => {
+    const name = packageName(spec)
+    let at = dir
+    // why: walk up the way Node looks for node_modules
+    while (!isDir(join(at, "node_modules", name))) {
+      if (dirname(at) === at) {
+        return null
+      }
+      at = dirname(at)
+    }
+    const pkgDir = realpathSync(join(at, "node_modules", name))
+    if (!pkgDir.startsWith(`${root}/`) || pkgDir.includes("/node_modules/")) {
+      return pkgDir
+    }
+    // A workspace package: find the file inside the repo.
+    const pkg = readJsonc(join(pkgDir, "package.json")).data ?? {}
+    const sub = `.${spec.slice(name.length)}`
+    const target = pkg.exports !== undefined
+      ? exportTarget(pkg.exports, sub)
+      : sub === "." ? (pkg.module ?? pkg.main ?? "index") : sub
+    return target ? probe(resolvePath(pkgDir, target)) : null
+  }
+
+  return (raw: string, dir: string): Result<string> => {
+    // A bundler query (`./a.css?url`) or hash names the same file.
+    const spec = raw.replace(/(?!^)[?#].*$/, "")
+    const hit = spec.startsWith(".") || spec.startsWith("/")
+      ? probe(resolvePath(dir, spec))
+      : (viaPaths(spec, configFor(dir)) ?? viaPackage(spec, dir))
+    return hit ? { data: hit, error: null } : { data: null, error: new Error(`cannot resolve ${raw} from ${dir}`) }
+  }
+}
+
 // ---- reading the repo -------------------------------------------------
 
 const SOURCE = /\.(?:[cm]?[jt]sx?)$/
@@ -284,11 +527,12 @@ const SOURCE = /\.(?:[cm]?[jt]sx?)$/
 const SKIP =
   /(?:^|\/)(?:node_modules|dist|build|out|coverage|\.next|\.output|\.turbo|\.wrangler|paraglide|\.agents)\/|\.gen\.[cm]?[jt]sx?$|\.d\.ts$/
 
-const sh = async (cmd: string[], cwd: string) => {
-  const p = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "ignore" })
-  const text = await new Response(p.stdout).text()
-  return (await p.exited) === 0 ? text : null
-}
+const sh = (cmd: string[], cwd: string) =>
+  new Promise<string | null>((done) => {
+    execFile(cmd[0], cmd.slice(1), { cwd, maxBuffer: 256 * 1024 * 1024 }, (error, stdout) =>
+      done(error ? null : stdout)
+    )
+  })
 
 // The real path: the resolver returns real paths (macOS /var is
 // /private/var), and a root under a symlink would match none of them.
@@ -302,32 +546,22 @@ const listFiles = async (root: string) => {
   )
   const all =
     git?.split("\n") ??
-    // Outside git: walk the folder, skipping the usual heavy ones.
-    (await Array.fromAsync(new Bun.Glob("**/*").scan({ cwd: root })))
+    // Outside git: walk the folder; SKIP drops the usual heavy ones.
+    (await readdir(root, { recursive: true })).map((p) => p.replaceAll(sep, "/"))
   return all.filter((p) => SOURCE.test(p) && !SKIP.test(p))
 }
 
-/** Bun.resolveSync throws on a miss; this is the one place that catches. */
-const resolve = (spec: string, dir: string) => {
-  try {
-    return { data: Bun.resolveSync(spec, dir), error: null }
-  } catch (error) {
-    return { data: null, error }
-  }
-}
-
-const scanFile = async (root: string, path: string): Promise<FileInfo> => {
-  const text = await Bun.file(`${root}/${path}`).text()
-  const loader = /x$/.test(path) ? "tsx" : "ts"
-  const scanned = new Bun.Transpiler({ loader }).scan(text)
-  const dynamic = scanned.imports
-    .filter((i) => i.kind === "dynamic-import" || i.kind === "require-call")
-    .map((i) => i.path)
+const scanFile = async (
+  root: string,
+  path: string,
+  resolve: ReturnType<typeof makeResolver>
+): Promise<FileInfo> => {
+  const text = stripComments(await readFile(`${root}/${path}`, "utf8"))
   const dir = `${root}/${path.split("/").slice(0, -1).join("/")}`
   const byPath = new Map<string, Use>()
   const starFrom: string[] = []
   const external = new Set<string>()
-  for (const ref of parseRefs(text, dynamic)) {
+  for (const ref of parseRefs(text, dynamicSpecs(text))) {
     const hit = resolve(ref.spec, dir)
     const local =
       hit.data !== null &&
@@ -352,7 +586,7 @@ const scanFile = async (root: string, path: string): Promise<FileInfo> => {
   }
   return {
     path,
-    exports: [...new Set([...scanned.exports, ...typeExports(text)])],
+    exports: [...new Set([...valueExports(text), ...typeExports(text)])],
     starFrom,
     local: [...byPath.values()],
     external: [...external].toSorted(),
@@ -362,7 +596,8 @@ const scanFile = async (root: string, path: string): Promise<FileInfo> => {
 export const load = async (cwd = process.cwd()) => {
   const root = await findRoot(cwd)
   const paths = await listFiles(root)
-  return { root, graph: buildGraph(await Promise.all(paths.map((p) => scanFile(root, p)))) }
+  const resolve = makeResolver(root)
+  return { root, graph: buildGraph(await Promise.all(paths.map((p) => scanFile(root, p, resolve)))) }
 }
 
 const changed = async (root: string, ref: string) => {
@@ -516,8 +751,9 @@ export const run = async (argv: string[], cwd = process.cwd()): Promise<Out> => 
   }
 }
 
-if (import.meta.main) {
-  const argv = Bun.argv.slice(2)
+// why: `import.meta.main` needs Node 24.2+; this check works from 22.18
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const argv = process.argv.slice(2)
   const out = await run(argv)
   console.log(argv.includes("--json") ? JSON.stringify(out.data, null, 2) : out.text)
 }

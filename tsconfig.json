@@ -2,13 +2,15 @@
   "compilerOptions": {
     "target": "ES2024",
     "lib": ["ES2024", "ESNext"],
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "types": ["bun"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "allowImportingTsExtensions": true
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true
   },
   "include": ["skills/**/*.ts"]
 }
